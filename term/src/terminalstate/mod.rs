@@ -2955,6 +2955,21 @@ mod test {
         }
     }
 
+    #[derive(Debug)]
+    struct PaletteConfig(Mutex<ColorPalette>);
+
+    impl PaletteConfig {
+        fn set_background(&self, r: f32, g: f32, b: f32) {
+            self.0.lock().unwrap().background = SrgbaTuple(r, g, b, 1.0);
+        }
+    }
+
+    impl crate::TerminalConfiguration for PaletteConfig {
+        fn color_palette(&self) -> ColorPalette {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
     /// Captures everything the terminal writes and signals on flush, so a test
     /// can wait for the writer thread to emit the response before reading it.
     struct CaptureWriter {
@@ -2975,20 +2990,17 @@ mod test {
     }
 
     /// Builds a terminal whose output is captured into `buffer`.
-    fn capture_terminal(buffer: &Arc<Mutex<Vec<u8>>>) -> (TerminalState, Receiver<()>) {
+    fn capture_terminal(
+        buffer: &Arc<Mutex<Vec<u8>>>,
+        config: Arc<dyn TerminalConfiguration>,
+    ) -> (crate::Terminal, Receiver<()>) {
         let (flushed, flushed_rx) = channel();
         let writer = Box::new(CaptureWriter {
             buffer: Arc::clone(buffer),
             flushed,
         });
-        let state = TerminalState::new(
-            TerminalSize::default(),
-            Arc::new(TestConfig),
-            "WezTerm",
-            "O_o",
-            writer,
-        );
-        (state, flushed_rx)
+        let term = crate::Terminal::new(TerminalSize::default(), config, "WezTerm", "O_o", writer);
+        (term, flushed_rx)
     }
 
     #[test]
@@ -3001,7 +3013,7 @@ mod test {
     #[test]
     fn xt_get_tcap_responds_from_embedded_terminfo() {
         let buffer = Arc::new(Mutex::new(Vec::new()));
-        let (mut state, flushed_rx) = capture_terminal(&buffer);
+        let (mut state, flushed_rx) = capture_terminal(&buffer, Arc::new(TestConfig));
 
         {
             let mut performer = performer::Performer::new(&mut state);
@@ -3016,5 +3028,73 @@ mod test {
         let response = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
         // 7369746D is hex for "sitm"; 1B5B336D is hex for the SGR italics sequence.
         assert_eq!(response, "\x1bP1+r7369746D=1B5B336D\x1b\\");
+    }
+
+    #[test]
+    fn color_palette_updates() {
+        let config = Arc::new(PaletteConfig(Mutex::new(ColorPalette::default())));
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let (mut term, flushed_rx) = capture_terminal(&buffer, config.clone());
+        // Delimit the responses with a status report rather than waiting to see
+        // whether more will arrive
+        let responses = |term: &mut crate::Terminal| {
+            term.advance_bytes("\x1b[5n");
+            while !buffer.lock().unwrap().ends_with(b"\x1b[0n") {
+                flushed_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("terminal did not flush its response");
+            }
+            let mut data = String::from_utf8(std::mem::take(&mut *buffer.lock().unwrap())).unwrap();
+            data.truncate(data.len() - 4);
+            data
+        };
+
+        // The preference can be queried without enabling notifications
+        config.set_background(0.0, 0.0, 0.0);
+        term.advance_bytes("\x1b[?996n\x1b[?2031$p");
+        assert_eq!(responses(&mut term), "\x1b[?997;1n\x1b[?2031;2$y");
+        config.set_background(1.0, 1.0, 1.0);
+        term.config_reloaded();
+        assert_eq!(responses(&mut term), "");
+        term.advance_bytes("\x1b[?996n");
+        assert_eq!(responses(&mut term), "\x1b[?997;2n");
+
+        term.advance_bytes("\x1b[?2031h\x1b[?2031$p");
+        assert_eq!(responses(&mut term), "\x1b[?2031;1$y");
+
+        // Each change is reported once, whichever way we learn about it
+        config.set_background(0.0, 0.0, 0.0);
+        term.config_reloaded();
+        term.config_reloaded();
+        term.set_config(config.clone());
+        assert_eq!(responses(&mut term), "\x1b[?997;1n");
+        let light = Arc::new(PaletteConfig(Mutex::new(ColorPalette::default())));
+        light.set_background(1.0, 1.0, 1.0);
+        term.set_config(light);
+        assert_eq!(responses(&mut term), "\x1b[?997;2n");
+        term.set_config(config.clone());
+        assert_eq!(responses(&mut term), "\x1b[?997;1n");
+
+        // Switching between two dark palettes is still an update
+        config.set_background(0.1, 0.1, 0.1);
+        term.config_reloaded();
+        assert_eq!(responses(&mut term), "\x1b[?997;1n");
+
+        // Colors set by the application are not the preference of the user
+        term.advance_bytes("\x1b]11;#ffffff\x1b\\");
+        term.config_reloaded();
+        term.advance_bytes("\x1b[?996n");
+        assert_eq!(responses(&mut term), "\x1b[?997;1n");
+
+        for disable in ["\x1b[?2031l", "\x1bc"] {
+            term.advance_bytes("\x1b[?2031h");
+            term.advance_bytes(disable);
+            config.set_background(1.0, 1.0, 1.0);
+            term.config_reloaded();
+            config.set_background(0.0, 0.0, 0.0);
+            term.config_reloaded();
+            term.advance_bytes("\x1b[?2031$p");
+            assert_eq!(responses(&mut term), "\x1b[?2031;2$y");
+        }
     }
 }

@@ -8,7 +8,7 @@ mod c1;
 mod csi;
 mod image;
 // mod selection; FIXME: port to render layer
-use crate::color::{ColorPalette, SrgbaTuple};
+use crate::color::ColorPalette;
 use k9::assert_equal as assert_eq;
 use std::sync::{Arc, Mutex};
 use wezterm_escape_parser::csi::{Edit, EraseInDisplay, EraseInLine};

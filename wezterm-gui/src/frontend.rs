@@ -552,6 +552,13 @@ pub fn try_new() -> Result<Rc<GuiFrontEnd>, Error> {
         move || {
             promise::spawn::spawn_into_main_thread(async {
                 crate::commands::CommandDef::recreate_menubar(&config::configuration());
+                // Includes panes in inactive workspaces, which have no
+                // TermWindow to do this for them
+                if let Some(mux) = Mux::try_get() {
+                    for pane in mux.iter_panes() {
+                        pane.config_reloaded();
+                    }
+                }
             })
             .detach();
             true

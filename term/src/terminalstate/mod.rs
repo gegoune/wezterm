@@ -3,7 +3,7 @@
 #![allow(clippy::range_plus_one)]
 
 use super::*;
-use crate::color::{ColorPalette, RgbColor};
+use crate::color::{ColorPalette, RgbColor, SrgbaTuple};
 use crate::config::{BidiMode, NewlineCanon};
 use log::debug;
 use num_traits::ToPrimitive;
@@ -325,6 +325,9 @@ pub struct TerminalState {
     /// Movement events enabled
     any_event_mouse: bool,
     focus_tracking: bool,
+    /// Set while color palette update notifications (mode 2031) are enabled.
+    /// Holds the configured palette that the application was last told about.
+    notified_palette: Option<ColorPalette>,
     /// X10 (legacy), SGR, and SGR-Pixels style mouse tracking and
     /// reporting is enabled
     mouse_encoding: MouseEncoding,
@@ -552,6 +555,7 @@ impl TerminalState {
             application_keypad: false,
             bracketed_paste: false,
             focus_tracking: false,
+            notified_palette: None,
             mouse_encoding: MouseEncoding::X10,
             keyboard_encoding: KeyboardEncoding::Xterm,
             sixel_scrolls_right: false,
@@ -613,6 +617,32 @@ impl TerminalState {
 
     pub fn set_config(&mut self, config: Arc<dyn TerminalConfiguration>) {
         self.config = config;
+        self.config_reloaded();
+    }
+
+    /// Call this when the values provided by the current config may have
+    /// changed. If the application enabled color palette update
+    /// notifications, it is told about a change to the configured palette.
+    pub fn config_reloaded(&mut self) {
+        if let Some(notified) = &mut self.notified_palette {
+            let palette = self.config.color_palette();
+            if *notified != palette {
+                *notified = palette;
+                self.report_color_preference();
+            }
+        }
+    }
+
+    /// Report whether the configured palette is dark or light.
+    /// This deliberately ignores colors that were set by the application, as
+    /// it is asking for the preference of the user.
+    fn report_color_preference(&mut self) {
+        let SrgbaTuple(r, g, b, _) = self.config.color_palette().background;
+        // Applications commonly classify the OSC 11 response in this same way
+        let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        let preference = if luma < 0.5 { 1 } else { 2 };
+        write!(self.writer, "\x1b[?997;{preference}n").ok();
+        self.writer.flush().ok();
     }
 
     pub fn get_config(&self) -> Arc<dyn TerminalConfiguration> {
@@ -1460,6 +1490,7 @@ impl TerminalState {
                 self.writer.write(b"\x1b[0n").ok();
                 self.writer.flush().ok();
             }
+            Device::RequestColorPreference => self.report_color_preference(),
             Device::XtSmGraphics(g) => {
                 let response = if matches!(g.item, XtSmGraphicsItem::Unspecified(_)) {
                     XtSmGraphics {
@@ -1939,6 +1970,22 @@ impl TerminalState {
             }
             Mode::QueryDecPrivateMode(DecPrivateMode::Code(DecPrivateModeCode::FocusTracking)) => {
                 self.decqrm_response(mode, true, self.focus_tracking);
+            }
+
+            Mode::SetDecPrivateMode(DecPrivateMode::Code(
+                DecPrivateModeCode::ColorPaletteUpdates,
+            )) => {
+                self.notified_palette.replace(self.config.color_palette());
+            }
+            Mode::ResetDecPrivateMode(DecPrivateMode::Code(
+                DecPrivateModeCode::ColorPaletteUpdates,
+            )) => {
+                self.notified_palette.take();
+            }
+            Mode::QueryDecPrivateMode(DecPrivateMode::Code(
+                DecPrivateModeCode::ColorPaletteUpdates,
+            )) => {
+                self.decqrm_response(mode, true, self.notified_palette.is_some());
             }
 
             Mode::SetDecPrivateMode(DecPrivateMode::Code(DecPrivateModeCode::SGRMouse)) => {

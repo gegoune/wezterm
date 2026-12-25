@@ -323,6 +323,9 @@ pub trait Pane: Downcast + Send + Sync {
     fn set_clipboard(&self, _clipboard: &Arc<dyn Clipboard>) {}
     fn set_download_handler(&self, _handler: &Arc<dyn DownloadHandler>) {}
     fn set_config(&self, _config: Arc<dyn TerminalConfiguration>) {}
+    /// Called when the values provided by the config that was assigned via
+    /// `set_config` may have changed
+    fn config_reloaded(&self) {}
     fn get_config(&self) -> Option<Arc<dyn TerminalConfiguration>> {
         None
     }

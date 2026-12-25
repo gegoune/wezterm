@@ -383,6 +383,10 @@ impl Pane for LocalPane {
         self.terminal.lock().set_config(config);
     }
 
+    fn config_reloaded(&self) {
+        self.terminal.lock().config_reloaded();
+    }
+
     fn get_config(&self) -> Option<Arc<dyn TerminalConfiguration>> {
         Some(self.terminal.lock().get_config())
     }

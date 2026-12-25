@@ -464,6 +464,9 @@ pub enum Device {
     RequestTerminalNameAndVersion,
     RequestTerminalParameters(i64),
     XtSmGraphics(XtSmGraphics),
+    /// Asks whether the terminal is using a dark or a light color scheme.
+    /// <https://contour-terminal.org/vt-extensions/color-palette-update-notifications/>
+    RequestColorPreference,
 }
 
 impl Display for Device {
@@ -484,6 +487,7 @@ impl Display for Device {
             Device::RequestTerminalNameAndVersion => write!(f, ">q")?,
             Device::RequestTerminalParameters(n) => write!(f, "{};1;1;128;128;1;0x", n + 2)?,
             Device::StatusReport => write!(f, "5n")?,
+            Device::RequestColorPreference => write!(f, "?996n")?,
             Device::XtSmGraphics(g) => {
                 write!(f, "?{};{}", g.item, g.action_or_status)?;
                 for v in &g.value {
@@ -949,6 +953,10 @@ pub enum DecPrivateModeCode {
     /// <https://github.com/contour-terminal/terminal-unicode-core/>
     /// Grapheme clustering mode
     GraphemeClustering = 2027,
+
+    /// Send unsolicited reports when the configured color palette changes
+    /// <https://contour-terminal.org/vt-extensions/color-palette-update-notifications/>
+    ColorPaletteUpdates = 2031,
 
     /// Applies to sixel and regis modes
     UsePrivateColorRegistersForEachGraphic = 1070,
@@ -1850,6 +1858,11 @@ impl<'a> CSIParser<'a> {
                 .secondary_device_attributes(params)
                 .map(|dev| CSI::Device(Box::new(dev))),
 
+            ('n', [CsiParam::P(b'?'), CsiParam::Integer(996)]) => Ok(self.advance_by(
+                2,
+                params,
+                CSI::Device(Box::new(Device::RequestColorPreference)),
+            )),
             ('S', [CsiParam::P(b'?'), ..]) => XtSmGraphics::parse(params),
             ('p', [CsiParam::Integer(_), CsiParam::P(b'$')])
             | ('p', [CsiParam::P(b'?'), CsiParam::Integer(_), CsiParam::P(b'$')]) => {
@@ -3350,6 +3363,17 @@ mod test {
         let res: Vec<_> = CSI::parse(&[CsiParam::P(b'!')], false, 'p').collect();
         assert_eq!(encode(&res), "\x1b[!p");
         assert_eq!(res, vec![CSI::Device(Box::new(Device::SoftReset))],);
+    }
+
+    #[test]
+    fn color_preference() {
+        let res: Vec<_> =
+            CSI::parse(&[CsiParam::P(b'?'), CsiParam::Integer(996)], false, 'n').collect();
+        assert_eq!(
+            res,
+            vec![CSI::Device(Box::new(Device::RequestColorPreference))]
+        );
+        assert_eq!(encode(&res), "\x1b[?996n");
     }
 
     #[test]

@@ -172,6 +172,9 @@ As features stabilize some brief notes about them will accumulate here.
   search matching. Thanks to @mrdziuban! #7385
 * The line editor used by prompt overlays and the debug overlay now supports
   `CTRL-u` to kill back to the start of the line. Thanks to @bew! #8013
+* [Color palette update notifications](escape-sequences.md#mode-functions)
+  (DECSET 2031 and `CSI ? 996 n`), which let applications follow changes
+  between dark and light color schemes. #6454
 
 #### Fixed
 * Multiplexer: the mouse wheel was not mapped to cursor up/down keys in the

@@ -354,7 +354,20 @@ CSI 58 : 6 : : R : G : B : A m
 WezTerm supports [Synchronized Rendering](https://gist.github.com/christianparpart/d8a62cc1ab659194337d73e399004036).
 DECSET 2026 is set to batch (hold) rendering until DECSET 2026 is reset to flush the queued screen data.
 
+{{since('nightly')}}
+
+WezTerm supports [Color Palette Update Notifications](https://contour-terminal.org/vt-extensions/color-palette-update-notifications/).
+While DECSET 2031 is set, WezTerm sends `CSI ? 997 ; 1 n` (dark) or `CSI ? 997 ; 2 n` (light) whenever
+the configured color palette changes, for example because the config follows the appearance of the system.
+Changes that an application makes to the palette via escape sequences are not reported.
+
 #### Device Functions
+
+{{since('nightly')}}
+
+|Seq     | Description         |
+|--------|---------------------|
+|CSI ? 996 n | Request the color preference. The response is `CSI ? 997 ; 1 n` if the background of the configured color palette is dark, or `CSI ? 997 ; 2 n` if it is light. |
 
 #### Window Functions
 

@@ -1975,7 +1975,11 @@ impl TerminalState {
             Mode::SetDecPrivateMode(DecPrivateMode::Code(
                 DecPrivateModeCode::ColorPaletteUpdates,
             )) => {
-                self.notified_palette.replace(self.config.color_palette());
+                // If already enabled, a change may still be waiting to be
+                // reported, so keep the palette from the last report
+                if self.notified_palette.is_none() {
+                    self.notified_palette.replace(self.config.color_palette());
+                }
             }
             Mode::ResetDecPrivateMode(DecPrivateMode::Code(
                 DecPrivateModeCode::ColorPaletteUpdates,
@@ -3073,6 +3077,16 @@ mod test {
         term.set_config(light);
         assert_eq!(responses(&mut term), "\x1b[?997;2n");
         term.set_config(config.clone());
+        assert_eq!(responses(&mut term), "\x1b[?997;1n");
+
+        // Enabling the mode again doesn't discard a change that is yet to be
+        // reported
+        config.set_background(1.0, 1.0, 1.0);
+        term.advance_bytes("\x1b[?2031h");
+        term.config_reloaded();
+        assert_eq!(responses(&mut term), "\x1b[?997;2n");
+        config.set_background(0.0, 0.0, 0.0);
+        term.config_reloaded();
         assert_eq!(responses(&mut term), "\x1b[?997;1n");
 
         // Switching between two dark palettes is still an update
